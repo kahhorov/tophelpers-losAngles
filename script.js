@@ -1,4 +1,4 @@
-/* TopHelpers — Los Angeles County Movers, v5 (standalone page, links never leave the page) */
+/* TopHelpers — Los Angeles County Movers, v6 (standalone page, links never leave the page) */
 (() => {
   'use strict';
 
@@ -10,14 +10,17 @@
   const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const calm = () => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1500 }) : setTimeout(r, 300)));
+
   /* ---------- show the page once Tailwind has compiled ---------- */
   const probe = $('[data-tw-probe]');
   const started = performance.now();
-  (function waitForTailwind() {
+  const painted = new Promise((done) => (function waitForTailwind() {
     const ready = probe && getComputedStyle(probe).display === 'none';
-    if (ready || performance.now() - started > 2500) root.classList.add('is-ready');
+    if (ready || performance.now() - started > 2500) { root.classList.add('is-ready'); requestAnimationFrame(() => setTimeout(done)); }
     else requestAnimationFrame(waitForTailwind);
-  })();
+  })());
 
   /* ---------- links stay on this page ---------- */
   document.addEventListener('click', (e) => {
@@ -45,19 +48,64 @@
   window.addEventListener('resize', queueFrame);
   onFrame.push(() => header.classList.toggle('is-scrolled', window.scrollY > 8));
 
-  /* ---------- hero: a live 3D Los Angeles (assets/3d/city.js) ---------- */
-  const TH3 = window.TH3;
-  const has3d = !!(TH3 && TH3.supported);
-  const hero = $('[data-hero]');
-  const cityBox = $('[data-city-box]');
+  /* ---------- hero: movers at work, one picture after another (assets/3d/photo.js makes them live) ---------- */
+  const PH = window.THPhoto;
+  const show = $('[data-show]'), win = $('.show-win', show);
+  const slides = $$('.show-i', win), caps = $$('.cap', win), tabs = $$('.show-b', win), pauseShow = $('.show-pause', win);
+  let scene = 0, stage = null, turning = false, stopped = reduceMotion, showSeen = true;
 
-  /* where the copy ends: from there down the city runs across the whole width */
-  const act = $('.hero-act'), trust = $('.trust', act);
-  new ResizeObserver(() => cityBox.style.setProperty('--cut', act.offsetTop + trust.offsetTop + trust.offsetHeight + 'px')).observe($('[data-hero]'));
+  // The line on the active button is the clock: when it is full, the next picture comes.
+  const runShow = () => show.classList.toggle('is-run', !stopped && !turning && showSeen && !document.hidden && root.classList.contains('is-ready'));
+  const loaded = (el) => Promise.all($$('.ph-w img, .ph-k img', el).map((im) => { im.loading = 'eager'; return im.decode().catch(() => {}); }));
+  const prepare = (i) => (stage ? stage.load(i) : loaded(slides[i]));
+
+  async function toScene(i) {
+    if (turning || i === scene) return;
+    turning = true; runShow();
+    const from = slides[scene], to = slides[i];
+    to.classList.add('is-next');
+    if (stage && !(await stage.to(i))) { stage = null; win.classList.remove('is-live'); }
+    if (!stage) await loaded(to);
+    scene = i;
+    from.classList.replace('is-on', 'is-was'); to.classList.replace('is-next', 'is-on');
+    caps.forEach((c, k) => c.classList.toggle('is-on', k === i));
+    tabs.forEach((b, k) => { b.classList.toggle('is-on', k === i); b.setAttribute('aria-pressed', String(k === i)); });
+    await wait(reduceMotion ? 0 : 1650);
+    from.classList.remove('is-was');
+    turning = false; runShow();
+    prepare((i + 1) % slides.length);
+  }
+  tabs.forEach((b, i) => b.addEventListener('click', () => toScene(i)));
+  show.addEventListener('animationend', (e) => { if (e.animationName === 'fill') toScene((scene + 1) % slides.length); });
+  const setStopped = (p) => { stopped = p; pauseShow.setAttribute('aria-pressed', String(p)); pauseShow.setAttribute('aria-label', p ? 'Play the pictures' : 'Pause the pictures'); runShow(); };
+  pauseShow.addEventListener('click', () => setStopped(!stopped));
+  setStopped(stopped);
+  let swipe = null;
+  win.addEventListener('pointerdown', (e) => { swipe = e.pointerType === 'mouse' ? null : e.clientX; });
+  win.addEventListener('pointerup', (e) => { const d = swipe === null ? 0 : e.clientX - swipe; swipe = null; if (Math.abs(d) > 44) toScene((scene + (d < 0 ? 1 : slides.length - 1)) % slides.length); });
+  win.addEventListener('pointercancel', () => { swipe = null; });
+  new IntersectionObserver(([en]) => { showSeen = en.isIntersecting; runShow(); }, { threshold: .25 }).observe(win);
+  document.addEventListener('visibilitychange', runShow);
+
+  // First the page as it is, then the big picture comes alive, then the smaller ones, then the 3D models.
+  const photos = (async () => {
+    if (!reduceMotion && PH && PH.supported) {
+      await painted;
+      try { const s = PH.stage(win); await s.ready; stage = s; } catch (err) { console.info('The pictures stay still:', err.message); root.classList.add('no-gl'); }
+      runShow();
+      if (stage) { await calm(); try { await PH.cards($$('[data-ph]').filter((el) => !win.contains(el))).ready; } catch (err) { console.info('The smaller pictures stay still:', err.message); root.classList.add('no-gl'); } }
+    } else if (!reduceMotion) root.classList.add('no-gl');
+    runShow();
+    wait(1200).then(() => prepare(1));
+  })();
+
+  /* ---------- closing call: a live 3D Los Angeles (assets/3d/city.js) ---------- */
+  let TH3 = null;
+  const cityBox = $('[data-city-box]');
 
   // Browsers without WebGL 2 get a still picture of the same scene.
   function showPoster() {
-    const img = $('.hero-poster', cityBox);
+    const img = $('.end-poster', cityBox);
     img.src = 'assets/3d/city.webp';
     img.alt = $('canvas', cityBox).getAttribute('aria-label');
     img.hidden = false;
@@ -66,20 +114,18 @@
 
   function startCity() {
     const canvas = $('[data-city3d]');
-    const note = $('[data-note]');
     const rad = Math.PI / 180;
-    const wide = () => window.innerWidth >= 1024;
+    const wide = () => window.innerWidth >= 768;
     const views = {
-      wide: { t: [6, 4, 2], yaw: 46, pitch: 21.5, fov: 34, dist: 60, sx: .405, sy: -.2 },
-      narrow: { t: [6.5, 5, 2.4], yaw: 46, pitch: 22, fov: 30, dist: 55, sx: 0, sy: -.15 },
+      wide: { t: [6, 4, 2], yaw: 46, pitch: 24, fov: 30, dist: 58, sx: .44, sy: -.1 },
+      narrow: { t: [6.5, 5, 2.4], yaw: 46, pitch: 24, fov: 30, dist: 55, sx: 0, sy: -.12 },
     };
     const city = TH3.city(canvas, { quality: wide() ? 1 : .6 });
-    const trucks = city.V.filter((v) => v.logo === 'logo-white');
     let scale = Math.min(window.devicePixelRatio || 1, wide() ? 1.5 : 2);
-    let w = 0, h = 0, time = 0, last = 0, raf = 0, seen = true;
+    let w = 0, h = 0, time = 0, last = 0, raf = 0, seen = false, begun = reduceMotion;
     let mx = 0, my = 0, px = 0, py = 0;            // pointer: target and eased
     let turn = 0, grab = null;                     // turning the city by hand
-    let guide = null, shown = 0, slow = 0, frames = 0, lost = false;
+    let slow = 0, frames = 0, lost = false;
 
     const fit = () => {
       const cw = canvas.clientWidth, ch = canvas.clientHeight;
@@ -89,28 +135,15 @@
     };
 
     const look = () => {
-      const v = wide() ? views.wide : views.narrow;
+      const v = wide() ? views.wide : views.narrow, r = cityBox.getBoundingClientRect();
       const e = reduceMotion ? 1 : 1 - (1 - clamp(time / 3.4, 0, 1)) ** 4;      // the camera glides in
-      const p = reduceMotion ? 0 : clamp(window.scrollY / hero.offsetHeight, 0, 1);
+      const p = reduceMotion ? 0 : clamp((r.top + r.height / 2) / window.innerHeight - .5, -1, 1);
       return {
-        t: v.t, fov: v.fov * rad, sx: v.sx, sy: v.sy + p * .1,
-        yaw: (v.yaw - (1 - e) * 34 - px * 4.5 - p * 12 + turn) * rad,
-        pitch: (v.pitch + (1 - e) * 20 + py * 1.8 + p * 10) * rad,
-        dist: v.dist * (wide() ? Math.max(1, 1.6 * h / w) : 1) * (1 + (1 - e) * .75) - p * 7,
+        t: v.t, fov: v.fov * rad, sx: v.sx, sy: v.sy,
+        yaw: (v.yaw - (1 - e) * 34 - px * 4.5 + p * 12 + turn) * rad,
+        pitch: (v.pitch + (1 - e) * 20 + py * 1.8 - p * 6) * rad,
+        dist: v.dist * (1 + (1 - e) * .75),
       };
-    };
-
-    // The note rides above the TopHelpers truck that is on the coast road.
-    const placeNote = (dt) => {
-      if (!wide()) return;
-      const onRoad = (v) => v.x > 6.4 && v.y > -9 && v.y < 21;
-      if (!guide || (!onRoad(guide) && shown < .03)) guide = trucks.find(onRoad) || guide;
-      if (!guide) return;
-      const [u, q] = city.point([guide.x, guide.y, 3.55]);
-      const ok = onRoad(guide) && u > .5 && u < .9 && time > 2.4;
-      shown += ((ok ? 1 : 0) - shown) * Math.min(1, dt * 6);
-      note.style.opacity = shown.toFixed(2);
-      note.style.transform = `translate3d(${(u * w).toFixed(1)}px, ${(q * h - 12 - (1 - shown) * 10).toFixed(1)}px, 0) translate(-50%, -100%)`;
     };
 
     const frame = (now) => {
@@ -123,7 +156,6 @@
       if (!grab) turn *= Math.exp(-dt * 1.1);
       fit();
       city.frame(reduceMotion ? 99 : time, dt, look(), canvas.width, canvas.height, reduceMotion ? 8 : time);
-      placeNote(reduceMotion ? 9 : dt);
       if (reduceMotion) return;
       // A slower computer gets fewer pixels, not fewer frames.
       if (time > 4 && scale > .8 && gap < 200) {
@@ -132,30 +164,30 @@
       }
       queue();
     };
-    const queue = () => { if (!raf && seen && !lost && !document.hidden) raf = requestAnimationFrame(frame); };
+    const queue = () => { if (!raf && seen && begun && !lost && !document.hidden) raf = requestAnimationFrame(frame); };
     const wakeUp = () => { last = 0; queue(); };
 
-    canvas.addEventListener('webglcontextlost', () => { lost = true; note.style.opacity = 0; showPoster(); });
-    cityBox.classList.add('is-live');
-    frame(performance.now());
+    canvas.addEventListener('webglcontextlost', () => { lost = true; showPoster(); });
     new IntersectionObserver(([en]) => { seen = en.isIntersecting; if (seen) wakeUp(); }).observe(cityBox);
+    // The city grows out of the page when the reader gets to it.
+    new IntersectionObserver(([en], o) => { if (!en.isIntersecting) return; o.disconnect(); begun = true; cityBox.classList.add('is-live'); wakeUp(); }, { threshold: .3 }).observe(cityBox);
     document.addEventListener('visibilitychange', wakeUp);
     window.addEventListener('resize', wakeUp);
     if (reduceMotion) return;
     if (canHover) {
-      hero.addEventListener('pointermove', (e) => { mx = (e.clientX / window.innerWidth - .5) * 2; my = (e.clientY / hero.offsetHeight - .5) * 2; });
-      hero.addEventListener('pointerleave', () => { mx = my = 0; });
+      const end = cityBox.parentElement;
+      end.addEventListener('pointermove', (e) => { const r = end.getBoundingClientRect(); mx = ((e.clientX - r.left) / r.width - .5) * 2; my = ((e.clientY - r.top) / r.height - .5) * 2; });
+      end.addEventListener('pointerleave', () => { mx = my = 0; });
     }
     canvas.addEventListener('pointerdown', (e) => { grab = e.clientX; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener('pointermove', (e) => { if (grab === null) return; turn = clamp(turn - (e.clientX - grab) * .14, -34, 34); grab = e.clientX; });
     ['pointerup', 'pointercancel'].forEach((t) => canvas.addEventListener(t, () => { grab = null; }));
   }
-
   /* ---------- cards lean towards the pointer, light follows it ---------- */
   if (canHover && !reduceMotion) {
     root.classList.add('can-tilt');
     $$('[data-card]').forEach((el) => {
-      const max = el.classList.contains('ask') ? 1.6 : el.matches('.mv:not(.mv--lead)') ? 3 : 6;
+      const max = el.classList.contains('ask') ? 1.6 : el.matches('.mv:not(.mv--lead)') ? 3 : el.matches('.chip') ? 9 : 6;
       el.addEventListener('pointermove', (e) => {
         const r = el.getBoundingClientRect();
         const x = clamp((e.clientX - r.left) / r.width, 0, 1), y = clamp((e.clientY - r.top) / r.height, 0, 1);
@@ -434,7 +466,7 @@
     const M = TH3.objects({ still: reduceMotion, hover: canHover, lost: showStills });
     const inRow = (el) => Math.min(3, Math.round(el.offsetLeft / Math.max(1, el.offsetWidth))) * .09;
     const steps = $$('[data-step]');
-    const logos = $$('.mv--lead [data-m]').slice(0, 3).map((c) => c.dataset.m);
+    const logos = ['saving-moving', 'zeta-moving-company', 'jfk-moving-company'];
 
     const make = {
       item: (c, host) => M.add(c, S.item(c.dataset.m), { host, delay: inRow(host) }),
@@ -482,7 +514,6 @@
         rows.forEach((r, i) => { ['pointerenter', 'focus'].forEach((t) => r.addEventListener(t, () => show(i))); ['pointerleave', 'blur'].forEach((t) => r.addEventListener(t, () => show(-1))); });
         return v;
       },
-      isle: (c) => M.add(c, S.isle(), { drag: true, dur: 1.5 }),
       letter: (c) => {
         const box = $('[data-idx]'), cap = $('.az-cap', box), v = M.add(c, S.letter({ first: () => cap.textContent, still: reduceMotion }), { host: box, dur: 1.2 });
         box.addEventListener('letter', () => { if (v.scene) { v.scene.show(cap.textContent); v.dirty = true; M.wake(); } });
@@ -506,10 +537,26 @@
     $$('[data-step]').forEach((s) => s.classList.add('is-on'));
   }
 
+  // The models are fetched after the first screen, so that they never hold up the pictures.
   const off = (err) => { if (err) console.warn('3D is off:', err); showPoster(); showStills(); };
-  if (has3d) TH3.ready.then(() => { startCity(); setTimeout(() => { try { startModels(); } catch (err) { console.warn('3D is off:', err); showStills(); } }, 60); }).catch(off);
-  else off();
-
+  const fetch3d = () => Promise.all(['models', 'engine', 'city', 'objects'].map((f) => new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = `assets/3d/${f}.js`; s.async = false; s.onload = ok; s.onerror = () => no(new Error(`${f}.js did not load`));
+    document.head.append(s);
+  })));
+  const start3d = () => {
+    TH3 = window.TH3;
+    if (!TH3 || !TH3.supported) { off(); return null; }
+    return TH3.ready.then(() => {
+      try { startModels(); } catch (err) { console.warn('3D is off:', err); showStills(); }
+      new IntersectionObserver(([en], o) => {
+        if (!en.isIntersecting) return;
+        o.disconnect();
+        try { startCity(); } catch (err) { console.warn('The 3D city is off:', err); showPoster(); }
+      }, { rootMargin: '60% 0px' }).observe(cityBox);
+    });
+  };
+  Promise.race([photos, wait(2500)]).then(calm).then(fetch3d).then(start3d).catch(off);
   /* ---------- city finder: one letter at a time, a search, or everything ---------- */
   const az = $('[data-idx]');
   if (az) {
@@ -519,6 +566,8 @@
     const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const cities = $$('li', list).map((li) => { const b = $('b', li); return { li, b, name: b.textContent, key: plain(b.textContent), let: li.closest('.let').dataset.let }; });
     let letter = 'A', view = 'letter';
+    cities.forEach((c) => { c.img = $('.let-i', c.li); });
+    const photo = new Image(); photo.className = 'az-photo'; photo.alt = ''; photo.decoding = 'async';
 
     // The 3D letter, the caption behind it and the mark on the letter bar always tell the same.
     const point = (l) => {
@@ -531,6 +580,14 @@
 
     // 0: the name starts with the query, 1: one of its words does, 2: it is somewhere inside
     const rank = (key, q) => { if (key.startsWith(q)) return [0, 0]; const m = key.search(new RegExp(`[\\s-]${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)); if (m >= 0) return [1, m + 1]; const i = key.indexOf(q); return i < 0 ? null : [2, i]; };
+
+    let want = '', soon = 0;
+    const preview = (src) => {
+      if (src === want) return;
+      want = src; clearTimeout(soon);
+      if (!src) { photo.classList.remove('is-on'); return; }
+      soon = setTimeout(() => { const im = new Image(); im.src = src; im.decode().then(() => { if (want !== src) return; photo.src = src; if (!photo.isConnected) { say.before(photo); void photo.offsetWidth; } photo.classList.add('is-on'); }).catch(() => {}); }, 70);
+    };
 
     const draw = (animate = true) => {
       const q = plain(search.value.trim()), before = list.offsetHeight, now = q ? 'find' : view;
@@ -558,6 +615,9 @@
       say.classList.remove('is-on');
       point(q ? '' : letter);
       display(q ? first && first.let : letter);
+      // a few cities: their pictures fill the cards, so the large files are needed
+      hits.forEach(({ c, r }) => { if (c.img) c.img.sizes = r && n <= 3 && now !== 'all' ? '(min-width: 1024px) 640px, 92vw' : '48px'; });
+      preview('');
       const after = list.offsetHeight;
       if (animate && !reduceMotion && now !== 'all' && Math.abs(after - before) > 4 && before < 1200) list.animate([{ height: `${before}px`, overflow: 'clip' }, { height: `${after}px`, overflow: 'clip' }], { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' });
     };
@@ -590,15 +650,18 @@
       if (g.dataset.let !== letter) { letter = g.dataset.let; point(letter); display(letter); }
     });
 
-    // Compact names: the tile on the left reads out the city under the pointer.
+    // The tile on the left shows the city under the pointer and, for compact names, reads out its description.
     if (canHover) {
       const read = (e) => {
         const a = e.target.closest('.let a'), text = a && $('span', a), on = !!text && text.offsetWidth < 2;
         if (on) say.textContent = text.textContent;
         say.classList.toggle('is-on', on);
+        const im = a && $('.let-i', a);
+        preview(im && list.dataset.fit !== 'few' ? im.getAttribute('src') : '');
       };
       list.addEventListener('pointerover', read); list.addEventListener('focusin', read);
-      list.addEventListener('pointerleave', () => say.classList.remove('is-on')); list.addEventListener('focusout', () => say.classList.remove('is-on'));
+      const hush = () => { say.classList.remove('is-on'); preview(''); };
+      list.addEventListener('pointerleave', hush); list.addEventListener('focusout', hush);
     }
     new ResizeObserver(() => { if (!mark.hasAttribute('data-off')) point(letter); }).observe(nav);
     draw(false);
@@ -634,7 +697,7 @@
 
   /* ---------- items rise into place as they arrive ---------- */
   if (!reduceMotion && 'IntersectionObserver' in window) {
-    const groups = ['.mv', '.fact', '.tiles > li', '.ask', '.cities > li', '.az', '.post', '.hubs > li', '.rev-more-list > li', '.faq-item', '.duo', '.end-in'];
+    const groups = ['.mv', '.fact', '.tiles > li', '.ask', '.how-ph', '.cities > li', '.chip', '.az', '.post', '.hubs > li', '.rev-more-list > li', '.faq-item', '.duo', '.end-in'];
     const io = new IntersectionObserver((entries) => entries.forEach((en) => {
       if (!en.isIntersecting) return;
       const el = en.target;

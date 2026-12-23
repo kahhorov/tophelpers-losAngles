@@ -38,7 +38,7 @@ window.TH3.abc={"A":[398,[[-199,0,-94,0,-68,85,66,85,93,0,199,0,61,400,-66,400]]
     };
   };
   /* a mover's truck: drives in, then follows the pointer */
-  S.truck = ({ color = C.white, logo, box = { w: 1.5, h: 1.5, z: 1.58 }, turn = .4, fit = 1, props = [], pitch = .25, free = false, swing = .5, need = 1.06 } = {}) => (R) => {
+  S.truck = ({ color = C.white, logo, box = { w: 1.5, z: 1.58 }, turn = .4, fit = 1, props = [], pitch = .25, free = false, swing = .5, need = 1.06 } = {}) => (R) => {
     const g = group(R, [['truck', 0, 0, 0, 0, 1, color, logo, box]]), p = props.length ? group(R, props) : null;
     return {
       list: [...g.list, ...(p ? p.list : [])], at: [0, 0, 1], r: 5.4, ground: 4.6, k: .3, sun: [-.62, -.98, 1.62], swing, free,
@@ -48,21 +48,6 @@ window.TH3.abc={"A":[398,[[-199,0,-94,0,-68,85,66,85,93,0,199,0,61,400,-66,400]]
       },
       logos: (out) => g.logos(out),
       cam: (v) => ({ t: [0, 0, 1.12], pitch: pitch + v.pit * .12, fov: FOV, dist: 2.75 * fit / sin(FOV / 2) / min(1, v.asp / need) }),
-    };
-  };
-  /* the closing scene: a small island with a home, palms and the truck */
-  S.isle = (o = {}) => (R) => {
-    const B = new Build(1 / 512), ring = (r, n = 56) => Array.from({ length: n }, (_, i) => [r * cos(2 * PI * i / n), r * sin(2 * PI * i / n)]);
-    B.slab(ring(6.1), -.62, 0, ID.white, ID.line); B.slab(ring(5.75), 0, .06, ID.lawn, ID.white);
-    const road = [], RW = 2.9; B.poly([[-5.4, -1.9 - RW / 2 + .2], [5.4, -1.9 - RW / 2 + .2], [5.72, -1.9], [5.55, -1.9 + RW / 2 - .1], [-5.55, -1.9 + RW / 2 - .1], [-5.72, -1.9]], .075, ID.road);
-    for (let x = -4.6; x < 5; x += 1.32) B.rect(x - .34, -1.96, x + .34, -1.84, .085, ID.mark);
-    B.rect(-1.5, -.6, -.7, 1.2, .085, ID.white);
-    const g = group(R, [[B.done('isle'), 0, 0, 0], ['house', -1.05, 2.35, .06, 0, 1, C.navy2], ['palmA', 3.1, 1.2, .06, .8, .86, C.navy3], ['palmB', -4.3, .9, .06, 2.2, .84, C.navy3], ['tree', 2.3, 3.4, .06, 1, 1.1, C.blue], ['tree', 3.7, 2.7, .06, 2, .8, C.soft], ['tree', -4.2, 2.7, .06, 0, .9, C.soft], ['hedge', 1.6, .15, .06, 0, .9, C.blue], ['carton', .9, .25, .06, .3, .66], ['carton', .9, .25, .6, .7, .5], ['carton', .2, -.05, .06, -.2, .52]]), t = group(R, [['truck', 0, 0, 0, 0, 1.06, C.plum, 'logo-white', { w: 2.3 }]]);
-    return {
-      list: [...g.list, ...t.list], at: [0, 0, 1.2], r: 8.4, ground: 8.2, gz: -.62, k: .2, soft: 22, sun: HIGH, free: true, swing: .5, ao: 1,
-      pose(v) { const a = -.12 + v.yaw - (1 - out3(v.in)) * 1.4, d = (1 - out3(v.in * .9)) * -4.2 + .35; g.place(a, 0, 0, 0, max(.001, back(v.in * 1.15))); const x = d, y = -1.95; t.place(a, x * cos(a) - y * sin(a), x * sin(a) + y * cos(a), .08, max(.001, back(v.in * 1.15))); },
-      logos: (out) => t.logos(out),
-      cam: (v) => ({ t: [0, 0, 1.25], yaw: .5, pitch: .36 + v.pit * .1, fov: .34, dist: 5.05 * (o.fit || 1) / sin(.17) / min(1, v.asp / 1.28) }),
     };
   };
   /* "how it works": one road, three stops; the truck moves with the scroll. `stop` shows a single stop (phones). */
