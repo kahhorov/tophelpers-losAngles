@@ -456,10 +456,6 @@
     new IntersectionObserver(([en]) => { visible = en.isIntersecting; tick(); }, { threshold: .12 }).observe(box);
   }
 
-  /* ---------- review volume bar ---------- */
-  const vbar = $('.vbar');
-  if (vbar) new IntersectionObserver(([en], o) => { if (en.isIntersecting) { vbar.classList.add('is-in'); o.disconnect(); } }, { threshold: .6 }).observe(vbar.parentElement);
-
   /* ---------- live models in the cards, the road and the maps (assets/3d/objects.js) ---------- */
   function startModels() {
     const S = TH3.spec, C = TH3.C;
@@ -475,15 +471,26 @@
       road: (c) => M.add(c, S.road({ logos, onDraw: (v) => steps.forEach((s, i) => s.classList.toggle('is-on', v.pop[i] > .5)) }), { track: $('[data-road]'), dur: 1.5 }),
       stop: (c) => { const s = c.closest('[data-step]'), i = Number(c.dataset.m); return M.add(c, S.road({ stop: i, logos, onDraw: (v) => s.classList.toggle('is-on', v.pop[i] > .5) }), { track: s, dur: 1.5 }); },
       county: (c) => {
-        const box = $('[data-map]'), tip = $('.map-tip', box);
+        const box = $('[data-map]'), tip = $('.map-tip', box), home = 'Los Angeles';
+        // Names on the map: which side of its mark a name stands on, and how far from it. The sea has no mark, only a place.
+        const names = [['Lancaster', 1, 11, -1], ['Palmdale', 1, 11, 2], ['Santa Clarita', 1, 11, -1], ['Malibu', -1, 13, 0], ['Santa Monica', -1, 4, 21], ['Torrance', -1, 13, 9], ['Long Beach', 1, 4, 22], ['Pomona', 1, 10, 6], ['Avalon', 1, 11, 8], ['Pacific Ocean', 0, 0, 0, [-2.9, -2.75, 0]]]
+          .map(([n, side, dx, dy, sea]) => { const el = document.createElement('span'); el.className = sea ? 'map-lab map-lab--sea' : 'map-lab'; el.textContent = n; el.setAttribute('aria-hidden', 'true'); box.append(el); return { n, side, dx, dy, sea, el }; });
         const v = M.add(c, S.county({ onDraw: (q, at) => {
+          if (!q.met) { q.met = true; q.scene.show(home, reduceMotion); }
+          const near = Math.min(1, c.clientWidth / 560);
+          names.forEach((l) => {
+            l.at = l.at || l.sea || (() => { const d = q.scene.dots.find((k) => k.n === l.n); return [d.x, d.y, .5]; })();
+            const [x, y] = at(l.at);
+            l.el.style.transform = `translate(${(x * c.clientWidth + c.offsetLeft + l.side * l.dx * near).toFixed(1)}px, ${(y * c.clientHeight + c.offsetTop + l.dy * near).toFixed(1)}px) translate(${l.side < 0 ? '-100%' : l.side ? '0' : '-50%'}, -50%)`;
+            l.el.classList.toggle('is-in', q.in > .8 && !(q.pin && q.pin[3] === l.n));
+          });
           tip.hidden = !q.pin;
           if (!q.pin) return;
           const [x, y] = at(q.pin);
           tip.textContent = q.pin[3];
           tip.style.transform = `translate(${(x * c.clientWidth + c.offsetLeft).toFixed(1)}px, ${(y * c.clientHeight - 8).toFixed(1)}px) translate(-50%, -100%)`;
         } }), { host: box, dur: 1.4 });
-        const show = (n) => { if (v.scene) { v.scene.show(n); M.wake(); } };
+        const show = (n) => { if (v.scene) { v.scene.show(n || home, reduceMotion); M.wake(); } };
         // Point at the map: the nearest city answers. Point at a city in the lists: its pin drops.
         const pick = (e) => {
           if (!v.camera) return;
@@ -502,8 +509,13 @@
       },
       pieces: (c) => {
         const box = $('[data-pieces]'), rows = $$('[data-hub]');
-        const v = M.add(c, S.pieces(), { host: box, dur: 1.4 });
-        const show = (i) => { if (v.scene) { v.scene.show(i); M.wake(); } rows.forEach((r, k) => r.classList.toggle('is-lit', k === i)); };
+        // every county carries its name: where it stands on the piece, seen from the middle
+        const tags = [[-.35, -1.28], [-.15, -1.02], [-1.98, .1], [.2, 1.12], [0, -1.14]].map(([dx, dy], i) => { const el = document.createElement('span'); el.className = 'map-tag'; el.textContent = $('b', rows[i]).textContent.replace(' County Movers', ''); el.setAttribute('aria-hidden', 'true'); box.append(el); return { dx, dy, el }; });
+        const v = M.add(c, S.pieces({ onDraw: (q, at) => tags.forEach((g, i) => {
+          const l = q.lab[i], [x, y] = at([l[0] + g.dx, l[1] + g.dy, l[2]]);
+          g.el.style.transform = `translate(${(x * c.clientWidth + c.offsetLeft).toFixed(1)}px, ${(y * c.clientHeight + c.offsetTop).toFixed(1)}px) translate(-50%, -50%)`; g.el.classList.toggle('is-in', l[4] > .9);
+        }) }), { host: box, dur: 1.4 });
+        const show = (i) => { if (v.scene) { v.scene.show(i); M.wake(); } rows.forEach((r, k) => { r.classList.toggle('is-lit', k === i); tags[k].el.classList.toggle('is-lit', k === i); }); };
         const inside = (x, y, q) => { let r = false; for (let i = 0, j = q.length - 1; i < q.length; j = i++) if ((q[i][1] > y) !== (q[j][1] > y) && x < (q[j][0] - q[i][0]) * (y - q[i][1]) / (q[j][1] - q[i][1]) + q[i][0]) r = !r; return r; };
         box.addEventListener('pointermove', (e) => {
           if (!v.camera) return;
@@ -615,7 +627,7 @@
       say.classList.remove('is-on');
       point(q ? '' : letter);
       display(q ? first && first.let : letter);
-      // a few cities: their pictures fill the cards, so the large files are needed
+      // a few cities: their pictures are shown large, so the large files are needed
       hits.forEach(({ c, r }) => { if (c.img) c.img.sizes = r && n <= 3 && now !== 'all' ? '(min-width: 1024px) 640px, 92vw' : '48px'; });
       preview('');
       const after = list.offsetHeight;

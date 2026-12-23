@@ -142,7 +142,7 @@ window.TH3.abc={"A":[398,[[-199,0,-94,0,-68,85,66,85,93,0,199,0,61,400,-66,400]]
       const at = G.dots.map((d) => { const [x, y] = Q([d[1], d[2]]); return { n: d[0], x, y, pop: d[3], h: 0 }; }), by = new Map(at.map((d, i) => [d.n, i])); let on = -1, drop = 1;
       return {
         list: [base, dots, pin], at: [0, 0, 0], r: 8.6, ground: 8.4, gz: -.34, k: .22, swing: .3, live: true, spread: 1, clockT: true, water: true,
-        show(n) { const i = by.has(n) ? by.get(n) : -1; if (i !== on) { on = i; drop = 0; } }, dots: at,
+        show(n, now) { const i = by.has(n) ? by.get(n) : -1; if (i !== on) { on = i; drop = now ? 1 : 0; } }, dots: at,
         pose(v, t, dt) {
           drop = min(1, drop + dt * 3.2);
           at.forEach((d, i) => { const g = back(clamp(v.in * 2.4 - .5 - (d.x + 5) * .1, 0, 1)); d.h = near(d.h, i === on ? 1 : 0, dt, 12); const r = (d.pop ? .135 : .082) * (1 + d.h * .5); put(dots.data, i, d.x, d.y, H - .01, 0, [r, r, max(.001, (d.pop ? .27 : .14) * g + d.h * .1)], d.h > .5 ? C.star : d.pop ? C.plum : C.navy2); }); R.update(dots);
