@@ -1,203 +1,211 @@
-/* TopHelpers — Los Angeles County Movers, v7. No library; assets/flight.js (the camera flight of the opening shot) is loaded only where it runs. */
+/* TopHelpers — Los Angeles County Movers, v6 (standalone page, links never leave the page) */
 (() => {
   'use strict';
-  let begun = false;
-  const begin = () => { if (!begun) { begun = true; page(); } };
-  requestAnimationFrame(() => setTimeout(begin)); setTimeout(begin, 1200);          // the picture and the words come first, behaviour follows a frame later
-
-  function page() {
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const root = document.documentElement;
-  const media = (q) => window.matchMedia(q);
-  const reduceMotion = media('(prefers-reduced-motion: reduce)').matches;
-  const isDesktop = () => media('(min-width: 1024px)').matches;
-  const canHover = media('(hover: hover) and (pointer: fine)').matches;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const isDesktop = () => window.matchMedia('(min-width: 1024px)').matches;
+  const canHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const calm = () => new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(r, { timeout: 1500 }) : setTimeout(r, 300)));
-  const loaded = new Promise((r) => (document.readyState === 'complete' ? r() : window.addEventListener('load', r, { once: true })));
-  const near = (el, f, margin = '600px 0px') => { const io = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { io.disconnect(); f(); } }, { rootMargin: margin }); io.observe(el); };
 
-  /* ---------- the first screen does not wait for the rest: style.css leaves far sections folded, here they unfold one by one in quiet moments ---------- */
-  Promise.all([loaded, document.fonts ? document.fonts.ready : 0]).then(async () => {
-    for (const s of $$('main > :not(.hero), .ft')) { await calm(); s.style.contentVisibility = 'visible'; }
-    await calm(); if (!isDesktop()) unpackMenu();
-  });
+  /* ---------- show the page once Tailwind has compiled ---------- */
+  const probe = $('[data-tw-probe]');
+  const started = performance.now();
+  const painted = new Promise((done) => (function waitForTailwind() {
+    const ready = probe && getComputedStyle(probe).display === 'none';
+    if (ready || performance.now() - started > 2500) { root.classList.add('is-ready'); requestAnimationFrame(() => setTimeout(done)); }
+    else requestAnimationFrame(waitForTailwind);
+  })());
 
-  /* ---------- a copy of this page anywhere but on tophelpers.com does not lead its visitors away ---------- */
-  const live = /(^|\.)tophelpers\.com$/.test(location.hostname);
+  /* ---------- links stay on this page ---------- */
   document.addEventListener('click', (e) => {
     const a = e.target.closest('a[href]');
     if (!a || e.defaultPrevented) return;
     const href = a.getAttribute('href');
-    if (!live && /^https?:/.test(href)) { e.preventDefault(); return; }
-    if (href[0] !== '#' || a.closest('.fd-abc')) return;
-    const target = document.getElementById(href.slice(1));
-    closeMenu();
-    if (!target) return;
-    e.preventDefault();
-    target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-    history.replaceState(null, '', href);
+    if (href === '#') { e.preventDefault(); return; }
+    if (href.startsWith('#') && href.length > 1) {
+      const target = document.getElementById(href.slice(1));
+      if (!target) return;
+      e.preventDefault();
+      closeMenu();
+      target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+      history.replaceState(null, '', href === '#top' ? location.pathname : href);
+    }
   });
 
-  /* ---------- one clock for everything that follows the scroll ---------- */
+  /* ---------- header + everything that follows the scroll ---------- */
+  const header = $('.site-header');
   const onFrame = [];
   let queued = false;
-  const runFrame = () => { queued = false; const y = window.scrollY, h = window.innerHeight; onFrame.forEach((f) => f(y, h)); };
+  const runFrame = () => { queued = false; onFrame.forEach((f) => f()); };
   const queueFrame = () => { if (!queued) { queued = true; requestAnimationFrame(runFrame); } };
   window.addEventListener('scroll', queueFrame, { passive: true });
   window.addEventListener('resize', queueFrame);
+  onFrame.push(() => header.classList.toggle('is-scrolled', window.scrollY > 8));
 
-  /* the header turns to glass while a dark scene fills the space behind it */
-  const header = $('.site-header'), dark = $$('.hero, .sv, .ct');
-  const pinned = $('.sv-pin'), framed = $('.sv-scene');
-  let over = null, glass = null;
-  onFrame.push((y) => {
-    const h = header.offsetHeight, on = dark.find((el) => { const r = el.getBoundingClientRect(); return r.top <= 1 && r.bottom >= h; });
-    if (!!on !== over) { over = !!on; root.classList.toggle('is-over', over); }
-    // where words slide under the header, the glass is smoked
-    const smoked = !!on && !(on.matches('.sv') && (isDesktop() || window.innerWidth < 768) && (isDesktop() ? pinned : framed).getBoundingClientRect().top > -24) && !(on === dark[0] && (y < 8 || (root.classList.contains('fly') && isDesktop())));
-    if (smoked !== glass) { glass = smoked; root.classList.toggle('is-glass', glass); }
-  });
+  /* ---------- hero: movers at work, one picture after another (assets/3d/photo.js makes them live) ---------- */
+  const PH = window.THPhoto;
+  const show = $('[data-show]'), win = $('.show-win', show);
+  const slides = $$('.show-i', win), caps = $$('.cap', win), tabs = $$('.show-b', win), pauseShow = $('.show-pause', win);
+  let scene = 0, stage = null, turning = false, stopped = reduceMotion, showSeen = true;
 
-  /* a left column taller than the screen stops with its last line in view */
-  const tall = $('.rv-l'), setTall = () => tall.style.setProperty('--rv', `${Math.min(header.offsetHeight + 28, window.innerHeight - tall.offsetHeight - 28)}px`);
-  near(tall, () => { window.addEventListener('resize', setTall); new ResizeObserver(setTall).observe(tall); }, '1200px 0px');
+  // The line on the active button is the clock: when it is full, the next picture comes.
+  const runShow = () => show.classList.toggle('is-run', !stopped && !turning && showSeen && !document.hidden && root.classList.contains('is-ready'));
+  const loaded = (el) => Promise.all($$('.ph-w img, .ph-k img', el).map((im) => { im.loading = 'eager'; return im.decode().catch(() => {}); }));
+  const prepare = (i) => (stage ? stage.load(i) : loaded(slides[i]));
 
-  /* ---------- opening shot: the door rolls up ---------- */
-  const hero = $('[data-hero]'), scene = $('[data-scene]', hero), shut = $('.shut', hero);
-  const picReady = (img) => (img.complete && img.naturalWidth ? img.decode().catch(() => {}) : new Promise((r) => { img.addEventListener('load', () => img.decode().then(r, r), { once: true }); img.addEventListener('error', r, { once: true }); }));
-  const opened = (async () => {
-    if (!root.classList.contains('move')) return;
-    const imgs = $$('img', scene);
-    await Promise.race([Promise.all(imgs.map(picReady)), wait(6000)]);
-    if (!$('.shot-open img', scene).naturalWidth) return;      // no picture behind the door: leave it closed
-    if (window.scrollY < 40) await wait(260);
-    shut.classList.add('is-open');
-    await wait(1850);
-    shut.classList.add('is-gone');
+  async function toScene(i) {
+    if (turning || i === scene) return;
+    turning = true; runShow();
+    const from = slides[scene], to = slides[i];
+    to.classList.add('is-next');
+    if (stage && !(await stage.to(i))) { stage = null; win.classList.remove('is-live'); }
+    if (!stage) await loaded(to);
+    scene = i;
+    from.classList.replace('is-on', 'is-was'); to.classList.replace('is-next', 'is-on');
+    caps.forEach((c, k) => c.classList.toggle('is-on', k === i));
+    tabs.forEach((b, k) => { b.classList.toggle('is-on', k === i); b.setAttribute('aria-pressed', String(k === i)); });
+    await wait(reduceMotion ? 0 : 1650);
+    from.classList.remove('is-was');
+    turning = false; runShow();
+    prepare((i + 1) % slides.length);
+  }
+  tabs.forEach((b, i) => b.addEventListener('click', () => toScene(i)));
+  show.addEventListener('animationend', (e) => { if (e.animationName === 'fill') toScene((scene + 1) % slides.length); });
+  const setStopped = (p) => { stopped = p; pauseShow.setAttribute('aria-pressed', String(p)); pauseShow.setAttribute('aria-label', p ? 'Play the pictures' : 'Pause the pictures'); runShow(); };
+  pauseShow.addEventListener('click', () => setStopped(!stopped));
+  setStopped(stopped);
+  let swipe = null;
+  win.addEventListener('pointerdown', (e) => { swipe = e.pointerType === 'mouse' ? null : e.clientX; });
+  win.addEventListener('pointerup', (e) => { const d = swipe === null ? 0 : e.clientX - swipe; swipe = null; if (Math.abs(d) > 44) toScene((scene + (d < 0 ? 1 : slides.length - 1)) % slides.length); });
+  win.addEventListener('pointercancel', () => { swipe = null; });
+  new IntersectionObserver(([en]) => { showSeen = en.isIntersecting; runShow(); }, { threshold: .25 }).observe(win);
+  document.addEventListener('visibilitychange', runShow);
+
+  // First the page as it is, then the big picture comes alive, then the smaller ones, then the 3D models.
+  const photos = (async () => {
+    if (!reduceMotion && PH && PH.supported) {
+      await painted;
+      try { const s = PH.stage(win); await s.ready; stage = s; } catch (err) { console.info('The pictures stay still:', err.message); root.classList.add('no-gl'); }
+      runShow();
+      if (stage) { await calm(); try { await PH.cards($$('[data-ph]').filter((el) => !win.contains(el))).ready; } catch (err) { console.info('The smaller pictures stay still:', err.message); root.classList.add('no-gl'); } }
+    } else if (!reduceMotion) root.classList.add('no-gl');
+    runShow();
+    wait(1200).then(() => prepare(1));
   })();
 
-  /* ---------- and the camera drives in: assets/flight.js draws it, the scroll holds the wheel ---------- */
-  const fly = () => root.classList.contains('fly') && isDesktop();
-  const pin = $('.hero-pin', hero), canvas = $('.hero-gl', hero), copy = $('.hero-copy', hero);
-  let ship = null, want = 0, at = 0, raf = 0, last = 0, mx = 0, my = 0, tx = 0, ty = 0, seen = true, dirty = true;
-  const fxStart = () => parseFloat(getComputedStyle($('.hero-shot', hero)).getPropertyValue('--fx')) || .5;
-  const frameBox = (fx, fy, w, h) => { const fw = Math.max(w, h * 16 / 9), fh = fw * 9 / 16; return [(w - fw) * fx / w, (h - fh) * fy / h, fw / w, fh / h]; };
-  const drive = (p) => { const t = clamp((p - .04) / .8, 0, 1); return t * t * (3 - 2 * t) * .72 + t * .28; };
-  const worn = {}, wear = (k, v) => { if (worn[k] !== v) { worn[k] = v; hero.style.setProperty(k, v); } };
-  function dress(p) {
-    const gone = clamp(p / .2, 0, 1), away = gone >= 1 && seen;
-    wear('--copy', (1 - gone).toFixed(3)); wear('--veil', (1 - clamp(p / .34, 0, 1)).toFixed(3));
-    pin.classList.toggle('is-in-truck', p > .7);
-    if (copy.inert !== away) copy.inert = away;
-  }
-  let fit = null;
-  function sizeUp() {
-    const r = canvas.getBoundingClientRect(), d = Math.min(window.devicePixelRatio || 1, 2), k = Math.min(d, 2560 / r.width);
-    fit = { w: Math.round(r.width * k), h: Math.round(r.height * k), a: frameBox(fxStart(), 0, r.width, r.height), b: frameBox(.5, .5, r.width, r.height) };
-  }
-  function tick(now) {
-    raf = 0;
-    if (!fly()) return;
-    const dt = Math.min(.05, (now - last) / 1000 || .016); last = now;
-    const k = 1 - Math.exp(-dt * 7.5);
-    const p0 = at; at += (want - at) * k; if (Math.abs(want - at) < .0004) at = want;
-    mx += (tx - mx) * (1 - Math.exp(-dt * 4)); my += (ty - my) * (1 - Math.exp(-dt * 4));
-    dress(at);
-    const still = at === want && p0 === at && Math.abs(tx - mx) + Math.abs(ty - my) < .002;
-    if (ship && seen && (!still || dirty)) {
-      if (!fit) sizeUp();
-      ship.size(fit.w, fit.h); ship.draw(drive(at), mx, my, fit.a, fit.b); dirty = false;
-      if (!pin.classList.contains('is-live')) requestAnimationFrame(() => pin.classList.add('is-live'));
-    }
-    if (!still && seen) raf = requestAnimationFrame(tick);
-  }
-  const wake = () => { if (!raf && fly()) { last = performance.now(); raf = requestAnimationFrame(tick); } };
-  onFrame.push((y, h) => {
-    if (!fly()) return;
-    const run = hero.offsetHeight - pin.offsetHeight; seen = y < hero.offsetHeight; if (!seen) copy.inert = false;
-    want = clamp(y / Math.max(1, run), 0, 1); if (seen || at !== want) wake();
-  });
-  window.addEventListener('resize', () => { fit = null; dirty = true; if (!isDesktop()) { for (const k in worn) { hero.style.removeProperty(k); delete worn[k]; } copy.inert = false; } wake(); });
-  copy.addEventListener('focusin', () => { if (fly() && want > .1) window.scrollTo({ top: 0, behavior: 'auto' }); });          // stepping back with the keyboard brings the form back
-  if (canHover) hero.addEventListener('pointermove', (e) => { tx = clamp(e.clientX / window.innerWidth * 2 - 1, -1, 1); ty = clamp(e.clientY / window.innerHeight * 2 - 1, -1, 1); if (ship) wake(); }, { passive: true });
-  async function takeOff() {
-    if (!fly() || ship || takeOff.busy) return;
-    takeOff.busy = true;
-    try {
-      if (location.protocol === 'file:' || !document.createElement('canvas').getContext('webgl2')) throw new Error('no flight here');
-      await loaded; await calm();
-      await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'assets/flight.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
-      const street = $('.shot-open img', scene), wide = street.currentSrc.replace(/-\d+\.avif$/, '-2400.avif');
-      const s = await window.THFlight(canvas, { street: window.devicePixelRatio * window.innerWidth > 1700 ? wide : street.currentSrc, inside: 'assets/scenes/inside-moving-truck-2200.avif', data: 'assets/scenes/' });
-      await opened;
-      canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); ship = null; pin.classList.remove('is-live'); land(); });
-      ship = s; dirty = true; wake();
-    } catch (err) { land(); }
-  }
-  /* no WebGL: the street picture comes closer and the room takes its place */
-  function land() {
-    if ($('.hero-in', hero)) return;
-    const img = new Image(); img.className = 'hero-in'; img.alt = ''; img.src = 'assets/scenes/inside-moving-truck.webp';
-    scene.append(img); pin.classList.add('is-plain');
-    onFrame.push(() => { const t = drive(want); scene.style.setProperty('--zoom', (1 + t * 1.5).toFixed(3)); scene.style.setProperty('--in', clamp((t - .5) / .3, 0, 1).toFixed(3)); });
-    queueFrame();
-  }
-  takeOff(); media('(min-width: 1024px)').addEventListener('change', takeOff);
+  /* ---------- closing call: a live 3D Los Angeles (assets/3d/city.js) ---------- */
+  let TH3 = null;
+  const cityBox = $('[data-city-box]');
 
-  /* ---------- services: one truck, nine loads. The door comes down, the load changes, the door goes up ---------- */
-  const sv = $('[data-sv]'), bay = $('[data-bay]', sv), loads = $$('.bay-i', bay), jobs = $$('.sv-i', sv);
-  let shown = 0, aim = 0, busy = false;
-  const loadPic = (i) => { const im = $('img', loads[i]); im.loading = 'eager'; return Promise.race([picReady(im), wait(2500)]); };
-  async function change() {
-    if (busy) return; busy = true;
-    while (shown !== aim) {
-      const next = aim;
-      if (reduceMotion) { await loadPic(next); } else { bay.classList.add('is-shut'); await Promise.all([wait(330), loadPic(next)]); if (aim !== next) await loadPic(aim); }
-      const i = aim; loads.forEach((l, n) => l.classList.toggle('is-on', n === i)); shown = i;
-      if (!reduceMotion) { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); if (aim !== shown) continue; bay.classList.remove('is-shut'); await wait(300); }
-    }
-    bay.classList.remove('is-shut'); busy = false;
+  // Browsers without WebGL 2 get a still picture of the same scene.
+  function showPoster() {
+    const img = $('.end-poster', cityBox);
+    img.src = 'assets/3d/city.webp';
+    img.alt = $('canvas', cityBox).getAttribute('aria-label');
+    img.hidden = false;
+    $('canvas', cityBox).hidden = true;
   }
-  const serve = (i) => { if (i === aim) return; aim = i; jobs.forEach((j, n) => j.classList.toggle('is-on', n === i)); change(); };
-  let jobAt = 0, px = 0, py = 0, rolled = 0;                      // the pointer counts only when it really moves, not when the list slides under it
-  window.addEventListener('scroll', () => { rolled = performance.now(); }, { passive: true });
-  onFrame.push((y, h) => {
-    const r = sv.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > h) return;
-    let i;
-    if (isDesktop()) { const run = sv.offsetHeight - h; if (run < 40) return; i = clamp(Math.floor(-r.top / run * jobs.length), 0, jobs.length - 1); }
-    else { const stacked = window.innerWidth < 768, line = stacked ? $('.sv-scene', sv).getBoundingClientRect().bottom + 84 : h * .46; i = 0; jobs.forEach((j, n) => { if (j.getBoundingClientRect().top <= line) i = n; }); }
-    if (i !== jobAt) { jobAt = i; serve(i); }
-  });
-  jobs.forEach((j, i) => {
-    if (canHover) j.addEventListener('pointermove', (e) => { const far = Math.hypot(e.clientX - px, e.clientY - py); px = e.clientX; py = e.clientY; if (isDesktop() && far > 1 && far < 400 && performance.now() - rolled > 160) serve(i); });
-    $('a', j).addEventListener('focus', () => { if ($('a', j).matches(':focus-visible')) serve(i); });
-  });
-  near(sv, async () => { for (let i = 0; i < loads.length; i++) { await loadPic(i); } }, '900px 0px');
 
-  /* ---------- pictures behind a roll-up door, and parts that rise into place ---------- */
-  if (root.classList.contains('move')) {
-    const io = new IntersectionObserver((es) => es.forEach((en) => {
-      const el = en.target, im = $('img', el), r = en.boundingClientRect;
-      if (!en.isIntersecting) { if (r.height && r.bottom < 0) { io.unobserve(el); el.classList.add('is-in'); } return; }
-      io.unobserve(el); (im ? Promise.race([picReady(im), wait(1500)]) : Promise.resolve()).then(() => el.classList.add('is-in'));
-    }), { threshold: .22 });
-    const up = new IntersectionObserver((es) => es.forEach((en) => {
-      const el = en.target, r = en.boundingClientRect;
-      if (!el.hasAttribute('data-rise')) {                       // the first look: what is on the screen, or above it, stays as it is
-        if (en.isIntersecting || (r.height && r.top < window.innerHeight)) up.unobserve(el); else el.setAttribute('data-rise', '');
-        return;
+  function startCity() {
+    const canvas = $('[data-city3d]');
+    const rad = Math.PI / 180;
+    const wide = () => window.innerWidth >= 768;
+    const views = {
+      wide: { t: [6, 4, 2], yaw: 46, pitch: 24, fov: 30, dist: 58, sx: .44, sy: -.1 },
+      narrow: { t: [6.5, 5, 2.4], yaw: 46, pitch: 24, fov: 30, dist: 55, sx: 0, sy: -.12 },
+    };
+    const city = TH3.city(canvas, { quality: wide() ? 1 : .6 });
+    let scale = Math.min(window.devicePixelRatio || 1, wide() ? 1.5 : 2);
+    let w = 0, h = 0, time = 0, last = 0, raf = 0, seen = false, begun = reduceMotion;
+    let mx = 0, my = 0, px = 0, py = 0;            // pointer: target and eased
+    let turn = 0, grab = null;                     // turning the city by hand
+    let slow = 0, frames = 0, lost = false;
+
+    const fit = () => {
+      const cw = canvas.clientWidth, ch = canvas.clientHeight;
+      if (cw === w && ch === h && canvas.width === Math.round(cw * scale)) return;
+      w = cw; h = ch;
+      canvas.width = Math.round(cw * scale); canvas.height = Math.round(ch * scale);
+    };
+
+    const look = () => {
+      const v = wide() ? views.wide : views.narrow, r = cityBox.getBoundingClientRect();
+      const e = reduceMotion ? 1 : 1 - (1 - clamp(time / 3.4, 0, 1)) ** 4;      // the camera glides in
+      const p = reduceMotion ? 0 : clamp((r.top + r.height / 2) / window.innerHeight - .5, -1, 1);
+      return {
+        t: v.t, fov: v.fov * rad, sx: v.sx, sy: v.sy,
+        yaw: (v.yaw - (1 - e) * 34 - px * 4.5 + p * 12 + turn) * rad,
+        pitch: (v.pitch + (1 - e) * 20 + py * 1.8 - p * 6) * rad,
+        dist: v.dist * (1 + (1 - e) * .75),
+      };
+    };
+
+    const frame = (now) => {
+      raf = 0;
+      if (lost) return;
+      const gap = last ? now - last : 16;
+      const dt = Math.min(.05, gap / 1000);
+      last = now; time += dt;
+      px += (mx - px) * Math.min(1, dt * 3.4); py += (my - py) * Math.min(1, dt * 3.4);
+      if (!grab) turn *= Math.exp(-dt * 1.1);
+      fit();
+      city.frame(reduceMotion ? 99 : time, dt, look(), canvas.width, canvas.height, reduceMotion ? 8 : time);
+      if (reduceMotion) return;
+      // A slower computer gets fewer pixels, not fewer frames.
+      if (time > 4 && scale > .8 && gap < 200) {
+        slow += gap; frames++;
+        if (frames === 45) { if (slow / frames > 21) scale = Math.max(.8, scale * .84); slow = frames = 0; }
       }
-      if (!en.isIntersecting) return;
-      up.unobserve(el); el.style.setProperty('--dl', `${Math.min(3, Math.round(r.left / Math.max(1, r.width))) * 70}ms`); el.classList.add('is-in');
-      setTimeout(() => { el.removeAttribute('data-rise'); el.classList.remove('is-in'); el.style.removeProperty('--dl'); }, 1500);
-    }), { rootMargin: '0px 0px -6% 0px' });
-    $$('[data-door]').forEach((d) => io.observe(d));
-    $$('.mv-b, .say, .step-b, .cp-in, .ask, .cts-l > li, .post, .faq-item, .hb-in > *, .end-in > *').forEach((el) => up.observe(el));
+      queue();
+    };
+    const queue = () => { if (!raf && seen && begun && !lost && !document.hidden) raf = requestAnimationFrame(frame); };
+    const wakeUp = () => { last = 0; queue(); };
+
+    canvas.addEventListener('webglcontextlost', () => { lost = true; showPoster(); });
+    new IntersectionObserver(([en]) => { seen = en.isIntersecting; if (seen) wakeUp(); }).observe(cityBox);
+    // The city grows out of the page when the reader gets to it.
+    new IntersectionObserver(([en], o) => { if (!en.isIntersecting) return; o.disconnect(); begun = true; cityBox.classList.add('is-live'); wakeUp(); }, { threshold: .3 }).observe(cityBox);
+    document.addEventListener('visibilitychange', wakeUp);
+    window.addEventListener('resize', wakeUp);
+    if (reduceMotion) return;
+    if (canHover) {
+      const end = cityBox.parentElement;
+      end.addEventListener('pointermove', (e) => { const r = end.getBoundingClientRect(); mx = ((e.clientX - r.left) / r.width - .5) * 2; my = ((e.clientY - r.top) / r.height - .5) * 2; });
+      end.addEventListener('pointerleave', () => { mx = my = 0; });
+    }
+    canvas.addEventListener('pointerdown', (e) => { grab = e.clientX; canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointermove', (e) => { if (grab === null) return; turn = clamp(turn - (e.clientX - grab) * .14, -34, 34); grab = e.clientX; });
+    ['pointerup', 'pointercancel'].forEach((t) => canvas.addEventListener(t, () => { grab = null; }));
+  }
+  /* ---------- cards lean towards the pointer, light follows it ---------- */
+  if (canHover && !reduceMotion) {
+    root.classList.add('can-tilt');
+    $$('[data-card]').forEach((el) => {
+      const max = el.classList.contains('ask') ? 1.6 : el.matches('.mv:not(.mv--lead)') ? 3 : el.matches('.chip') ? 9 : 6;
+      el.addEventListener('pointermove', (e) => {
+        const r = el.getBoundingClientRect();
+        const x = clamp((e.clientX - r.left) / r.width, 0, 1), y = clamp((e.clientY - r.top) / r.height, 0, 1);
+        el.classList.add('is-held');
+        el.style.setProperty('--ry', `${((x - .5) * max).toFixed(2)}deg`);
+        el.style.setProperty('--rx', `${((.5 - y) * max).toFixed(2)}deg`);
+        el.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
+        el.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
+      });
+      el.addEventListener('pointerleave', () => { el.classList.remove('is-held'); ['--rx', '--ry'].forEach((p) => el.style.removeProperty(p)); });
+    });
+    const duo = $('[data-duo]');
+    duo.addEventListener('pointermove', (e) => {
+      const r = duo.getBoundingClientRect();
+      duo.style.setProperty('--dx', (((e.clientX - r.left) / r.width - .5) * 2).toFixed(3));
+      duo.style.setProperty('--dy', (((e.clientY - r.top) / r.height - .5) * 2).toFixed(3));
+    });
+    duo.addEventListener('pointerleave', () => { duo.style.removeProperty('--dx'); duo.style.removeProperty('--dy'); });
   }
 
   // "+N more locations" opens over the card on wider screens: one list at a time, Esc or a click elsewhere closes it.
@@ -239,12 +247,11 @@
   const overlay = $('.drawer-overlay');
   const menuBtn = $('.site-header [data-menu-open]');
   let lastFocus = null;
-  function unpackMenu() { drawer.hidden = false; overlay.hidden = false; }     /* closed it stays invisible (style.css), ready to slide in */
 
   function openMenu(accName) {
     if (drawer.classList.contains('is-open')) return;
     lastFocus = document.activeElement;
-    unpackMenu();
+    drawer.hidden = false; overlay.hidden = false;
     if (accName) {
       $$('.mm-acc', drawer).forEach((d) => { d.open = d.dataset.acc === accName; });
     }
@@ -260,11 +267,12 @@
     drawer.classList.remove('is-open'); overlay.classList.remove('is-open');
     document.body.style.overflow = '';
     menuBtn && menuBtn.setAttribute('aria-expanded', 'false');
+    setTimeout(() => { drawer.hidden = true; overlay.hidden = true; }, 380);
     if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
   }
   $$('[data-menu-open]').forEach((b) => b.addEventListener('click', () => openMenu(b.dataset.openAcc)));
   $$('[data-menu-close]').forEach((b) => b.addEventListener('click', closeMenu));
-  drawer.addEventListener('click', (e) => { if (e.target.closest('a')) closeMenu(); });
+  drawer.addEventListener('click', (e) => { if (e.target.closest('a[href="#"]')) closeMenu(); });
   drawer.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
     const f = $$('a[href], button:not([disabled]), summary, input', drawer).filter((el) => el.offsetParent !== null);
@@ -287,15 +295,15 @@
   /* ---------- quote form & every pricing button ---------- */
   const quote = $('#quote');
   const quoteInput = $('input', quote);
-  async function focusQuote(value) {
+  function focusQuote(value) {
     closeMenu(); closeNav(); closePop();
     if (typeof value === 'string' && value.trim()) quoteInput.value = value.trim();
-    const top = fly() ? 0 : quote.getBoundingClientRect().top + window.scrollY - (isDesktop() ? 180 : 140);
+    const top = quote.getBoundingClientRect().top + window.scrollY - (isDesktop() ? 180 : 140);
     window.scrollTo({ top: Math.max(0, top), behavior: reduceMotion ? 'auto' : 'smooth' });
-    if (!reduceMotion) await wait(450);
-    for (let i = 0; i < 40 && (copy.inert || (fly() && window.scrollY > 40)); i++) await wait(60);          // the camera has to come back out of the truck first
-    quoteInput.focus({ preventScroll: true });
-    quote.classList.remove('is-pulse'); void quote.offsetWidth; quote.classList.add('is-pulse');
+    setTimeout(() => {
+      quoteInput.focus({ preventScroll: true });
+      quote.classList.remove('is-pulse'); void quote.offsetWidth; quote.classList.add('is-pulse');
+    }, reduceMotion ? 0 : 450);
   }
   $$('[data-quote]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); focusQuote(); }));
   quote.addEventListener('submit', (e) => {
@@ -330,12 +338,11 @@
   function placePop() {
     if (!popBtn) return;
     const r = popBtn.getBoundingClientRect();
-    if (r.bottom < 0 || r.top > window.innerHeight) { closePop(); return; }
     const w = pop.offsetWidth, h = pop.offsetHeight, m = 12;
     let left = Math.min(Math.max(m, r.left), window.innerWidth - w - m);
     let top = r.bottom + 10;
     if (top + h > window.innerHeight - m && r.top - h - 10 > m) top = r.top - h - 10;
-    pop.style.translate = `${Math.round(left)}px ${Math.round(top)}px`;
+    pop.style.left = `${left}px`; pop.style.top = `${top}px`;
   }
   function openPop(btn) {
     if (popBtn === btn) { closePop(); return; }
@@ -371,6 +378,307 @@
     if (open) { closeNav(); $('.nav-btn', open).focus(); }
   });
 
+  /* ---------- reviews: a leaning wall of cards; a swipe row on small screens ---------- */
+  const car = $('[data-carousel]');
+  if (car) {
+    const box = $('.wall-box', car);
+    const wall = $('.wall', car);
+    const cols = $$('.wall-col', wall);
+    const pauseBtn = $('[data-pause]', car);
+    const label = $('span', pauseBtn);
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const speed = 26;                                // px per second
+    let anims = [], paused = reduceMotion, hold = false, visible = false, rate = 0, raf = 0, timer = 0, shift = 0;
+
+    const build = () => {
+      anims.forEach((a) => a.cancel()); anims = [];
+      $$('.is-clone', wall).forEach((n) => n.remove());
+      if (!desktop.matches) return;
+      cols.forEach((col, i) => {
+        [...col.children].forEach((n) => { const c = n.cloneNode(true); c.classList.add('is-clone'); c.setAttribute('aria-hidden', 'true'); c.removeAttribute('aria-roledescription'); col.append(c); });
+        const len = col.offsetHeight / 2;
+        const path = [{ transform: 'translateY(0)' }, { transform: `translateY(${-len}px)` }];
+        const a = col.animate(i % 2 ? path.reverse() : path, { duration: len / speed * 1000, iterations: Infinity });
+        a.currentTime = len / speed * 1000 * (1 + i * .31);
+        a.pause();
+        a.dir = i % 2 ? -1 : 1;
+        anims.push(a);
+      });
+    };
+    // The wall slows down and speeds up softly instead of jerking.
+    let then = 0;
+    const run = (now) => {
+      raf = 0;
+      const dt = Math.min(.05, (now - then) / 1000); then = now;
+      const want = paused || hold || !visible ? 0 : 1;
+      rate += (want - rate) * Math.min(1, dt * 5);
+      if (Math.abs(want - rate) < .004) rate = want;
+      const push = shift * Math.min(1, dt * 6);
+      shift -= push;
+      if (Math.abs(shift) < .5) shift = 0;
+      anims.forEach((a) => { a.currentTime += (dt * rate + push / speed) * 1000 * (a.dir < 0 && push ? 1 : 1); });
+      if (rate || shift || want) go();
+    };
+    const go = () => { if (!raf && anims.length) raf = requestAnimationFrame(run); };
+    const tick = () => {
+      if (!raf) then = performance.now();
+      go();
+      clearInterval(timer);
+      if (!desktop.matches && !paused && visible) timer = setInterval(() => { if (!hold) step(1); }, 5000);
+    };
+    const step = (dir) => {
+      if (desktop.matches) { shift += dir * 250; tick(); return; }
+      const card = $('.say', wall), w = card.offsetWidth + 14, end = wall.scrollWidth - wall.clientWidth - 8;
+      const to = dir > 0 && wall.scrollLeft >= end ? 0 : dir < 0 && wall.scrollLeft < 8 ? end + 8 : wall.scrollLeft + dir * w;
+      wall.scrollTo({ left: to, behavior: reduceMotion ? 'auto' : 'smooth' });
+    };
+    const setPaused = (p) => {
+      paused = p;
+      pauseBtn.setAttribute('aria-pressed', String(p));
+      label.textContent = p ? 'Play reviews' : 'Pause reviews';
+      tick();
+    };
+    build();
+    setPaused(paused);
+    pauseBtn.addEventListener('click', () => setPaused(!paused));
+    $('[data-prev]', car).addEventListener('click', () => { step(-1); tick(); });
+    $('[data-next]', car).addEventListener('click', () => { step(1); tick(); });
+    const still = (on) => () => { hold = on; tick(); };
+    if (canHover) { box.addEventListener('pointerenter', still(true)); box.addEventListener('pointerleave', still(false)); }
+    wall.addEventListener('focusin', still(true)); wall.addEventListener('focusout', still(false));
+    wall.addEventListener('touchstart', still(true), { passive: true }); wall.addEventListener('touchend', still(false));
+    wall.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
+    });
+    desktop.addEventListener('change', () => { build(); tick(); });
+    document.fonts && document.fonts.ready.then(() => { build(); tick(); });
+    new IntersectionObserver(([en]) => { visible = en.isIntersecting; tick(); }, { threshold: .12 }).observe(box);
+  }
+
+  /* ---------- live models in the cards, the road and the maps (assets/3d/objects.js) ---------- */
+  function startModels() {
+    const S = TH3.spec, C = TH3.C;
+    const M = TH3.objects({ still: reduceMotion, hover: canHover, lost: showStills });
+    const inRow = (el) => Math.min(3, Math.round(el.offsetLeft / Math.max(1, el.offsetWidth))) * .09;
+    const steps = $$('[data-step]');
+    const logos = ['saving-moving', 'zeta-moving-company', 'jfk-moving-company'];
+
+    const make = {
+      item: (c, host) => M.add(c, S.item(c.dataset.m), { host, delay: inRow(host) }),
+      truck: (c, host) => M.add(c, S.truck({ logo: c.dataset.m, fit: .9 }), { host, delay: inRow(host) * 1.6, dur: 1.5 }),
+      ask: (c, host) => M.add(c, S.truck({ color: C.plum, logo: 'logo-white', box: { w: 2.3 }, turn: .34, fit: 1.02, need: 1.36, swing: .4, props: [['carton', -2.5, -1.55, 0, .3, .9], ['carton', -2.42, -1.5, .74, .8, .68], ['carton', -1.5, -1.8, 0, -.25, .74]] }), { host, dur: 1.5 }),
+      road: (c) => M.add(c, S.road({ logos, onDraw: (v) => steps.forEach((s, i) => s.classList.toggle('is-on', v.pop[i] > .5)) }), { track: $('[data-road]'), dur: 1.5 }),
+      stop: (c) => { const s = c.closest('[data-step]'), i = Number(c.dataset.m); return M.add(c, S.road({ stop: i, logos, onDraw: (v) => s.classList.toggle('is-on', v.pop[i] > .5) }), { track: s, dur: 1.5 }); },
+      county: (c) => {
+        const box = $('[data-map]'), tip = $('.map-tip', box), home = 'Los Angeles';
+        // Names on the map: which side of its mark a name stands on, and how far from it. The sea has no mark, only a place.
+        const names = [['Lancaster', 1, 11, -1], ['Palmdale', 1, 11, 2], ['Santa Clarita', 1, 11, -1], ['Malibu', -1, 13, 0], ['Santa Monica', -1, 4, 21], ['Torrance', -1, 13, 9], ['Long Beach', 1, 4, 22], ['Pomona', 1, 10, 6], ['Avalon', 1, 11, 8], ['Pacific Ocean', 0, 0, 0, [-2.9, -2.75, 0]]]
+          .map(([n, side, dx, dy, sea]) => { const el = document.createElement('span'); el.className = sea ? 'map-lab map-lab--sea' : 'map-lab'; el.textContent = n; el.setAttribute('aria-hidden', 'true'); box.append(el); return { n, side, dx, dy, sea, el }; });
+        const v = M.add(c, S.county({ onDraw: (q, at) => {
+          if (!q.met) { q.met = true; q.scene.show(home, reduceMotion); }
+          const near = Math.min(1, c.clientWidth / 560);
+          names.forEach((l) => {
+            l.at = l.at || l.sea || (() => { const d = q.scene.dots.find((k) => k.n === l.n); return [d.x, d.y, .5]; })();
+            const [x, y] = at(l.at);
+            l.el.style.transform = `translate(${(x * c.clientWidth + c.offsetLeft + l.side * l.dx * near).toFixed(1)}px, ${(y * c.clientHeight + c.offsetTop + l.dy * near).toFixed(1)}px) translate(${l.side < 0 ? '-100%' : l.side ? '0' : '-50%'}, -50%)`;
+            l.el.classList.toggle('is-in', q.in > .8 && !(q.pin && q.pin[3] === l.n));
+          });
+          tip.hidden = !q.pin;
+          if (!q.pin) return;
+          const [x, y] = at(q.pin);
+          tip.textContent = q.pin[3];
+          tip.style.transform = `translate(${(x * c.clientWidth + c.offsetLeft).toFixed(1)}px, ${(y * c.clientHeight - 8).toFixed(1)}px) translate(-50%, -100%)`;
+        } }), { host: box, dur: 1.4 });
+        const show = (n) => { if (v.scene) { v.scene.show(n || home, reduceMotion); M.wake(); } };
+        // Point at the map: the nearest city answers. Point at a city in the lists: its pin drops.
+        const pick = (e) => {
+          if (!v.camera) return;
+          const r = c.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+          let best = null, d = 26;
+          v.scene.dots.forEach((q) => { const [a, b] = TH3.project(v.camera.vp, [q.x, q.y, .5]), k = Math.hypot(a * r.width - x, b * r.height - y); if (k < d) { d = k; best = q.n; } });
+          show(best);
+        };
+        box.addEventListener('pointermove', pick); box.addEventListener('pointerdown', pick);
+        box.addEventListener('pointerleave', () => show(null));
+        $$('#cities [data-city]').forEach((el) => {
+          ['pointerenter', 'focus'].forEach((t) => el.addEventListener(t, () => show(el.dataset.city)));
+          ['pointerleave', 'blur'].forEach((t) => el.addEventListener(t, () => show(null)));
+        });
+        return v;
+      },
+      pieces: (c) => {
+        const box = $('[data-pieces]'), rows = $$('[data-hub]');
+        // every county carries its name: where it stands on the piece, seen from the middle
+        const tags = [[-.35, -1.28], [-.15, -1.02], [-1.98, .1], [.2, 1.12], [0, -1.14]].map(([dx, dy], i) => { const el = document.createElement('span'); el.className = 'map-tag'; el.textContent = $('b', rows[i]).textContent.replace(' County Movers', ''); el.setAttribute('aria-hidden', 'true'); box.append(el); return { dx, dy, el }; });
+        const v = M.add(c, S.pieces({ onDraw: (q, at) => tags.forEach((g, i) => {
+          const l = q.lab[i], [x, y] = at([l[0] + g.dx, l[1] + g.dy, l[2]]);
+          g.el.style.transform = `translate(${(x * c.clientWidth + c.offsetLeft).toFixed(1)}px, ${(y * c.clientHeight + c.offsetTop).toFixed(1)}px) translate(-50%, -50%)`; g.el.classList.toggle('is-in', l[4] > .9);
+        }) }), { host: box, dur: 1.4 });
+        const show = (i) => { if (v.scene) { v.scene.show(i); M.wake(); } rows.forEach((r, k) => { r.classList.toggle('is-lit', k === i); tags[k].el.classList.toggle('is-lit', k === i); }); };
+        const inside = (x, y, q) => { let r = false; for (let i = 0, j = q.length - 1; i < q.length; j = i++) if ((q[i][1] > y) !== (q[j][1] > y) && x < (q[j][0] - q[i][0]) * (y - q[i][1]) / (q[j][1] - q[i][1]) + q[i][0]) r = !r; return r; };
+        box.addEventListener('pointermove', (e) => {
+          if (!v.camera) return;
+          const r = c.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+          show(v.scene.polys.findIndex((c5) => c5.some((p) => inside(x, y, p.map(([a, b]) => TH3.project(v.camera.vp, [a, b, .36]))))));
+        });
+        box.addEventListener('pointerleave', () => show(-1));
+        rows.forEach((r, i) => { ['pointerenter', 'focus'].forEach((t) => r.addEventListener(t, () => show(i))); ['pointerleave', 'blur'].forEach((t) => r.addEventListener(t, () => show(-1))); });
+        return v;
+      },
+      letter: (c) => {
+        const box = $('[data-idx]'), cap = $('.az-cap', box), v = M.add(c, S.letter({ first: () => cap.textContent, still: reduceMotion }), { host: box, dur: 1.2 });
+        box.addEventListener('letter', () => { if (v.scene) { v.scene.show(cap.textContent); v.dirty = true; M.wake(); } });
+        return v;
+      },
+    };
+    $$('[data-3d]').forEach((c) => make[c.dataset['3d']](c, c.closest('[data-card]') || c));
+  }
+
+  // Still pictures for browsers without WebGL 2.
+  function showStills() {
+    $$('[data-3d]').forEach((c) => {
+      const kind = c.dataset['3d'], m = c.dataset.m;
+      if (kind === 'letter') { c.remove(); return; }
+      const name = { item: m, truck: `truck-${m}`, stop: `stop-${m}` }[kind] || kind;
+      const img = new Image();
+      img.src = `assets/3d/${name}.webp`; img.alt = c.getAttribute('aria-label') || ''; img.loading = 'lazy';
+      img.className = `live-img ${c.className.replace('live', '').trim()}`;
+      c.replaceWith(img);
+    });
+    $$('[data-step]').forEach((s) => s.classList.add('is-on'));
+  }
+
+  // The models are fetched after the first screen, so that they never hold up the pictures.
+  const off = (err) => { if (err) console.warn('3D is off:', err); showPoster(); showStills(); };
+  const fetch3d = () => Promise.all(['models', 'engine', 'city', 'objects'].map((f) => new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = `assets/3d/${f}.js`; s.async = false; s.onload = ok; s.onerror = () => no(new Error(`${f}.js did not load`));
+    document.head.append(s);
+  })));
+  const start3d = () => {
+    TH3 = window.TH3;
+    if (!TH3 || !TH3.supported) { off(); return null; }
+    return TH3.ready.then(() => {
+      try { startModels(); } catch (err) { console.warn('3D is off:', err); showStills(); }
+      new IntersectionObserver(([en], o) => {
+        if (!en.isIntersecting) return;
+        o.disconnect();
+        try { startCity(); } catch (err) { console.warn('The 3D city is off:', err); showPoster(); }
+      }, { rootMargin: '60% 0px' }).observe(cityBox);
+    });
+  };
+  Promise.race([photos, wait(2500)]).then(calm).then(fetch3d).then(start3d).catch(off);
+  /* ---------- city finder: one letter at a time, a search, or everything ---------- */
+  const az = $('[data-idx]');
+  if (az) {
+    const list = $('.az-list', az), groups = $$('.let', az), nav = $('.letters', az), tabs = $$('a', nav), mark = $('.az-mark', az);
+    const search = $('[data-search]', az), none = $('.cw-none', az), more = $('[data-more]', az), moreLabel = $('span', more), moreWrap = $('.idx-more', az);
+    const cap = $('.az-cap', az), say = $('.az-say', az);
+    const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const cities = $$('li', list).map((li) => { const b = $('b', li); return { li, b, name: b.textContent, key: plain(b.textContent), let: li.closest('.let').dataset.let }; });
+    let letter = 'A', view = 'letter';
+    cities.forEach((c) => { c.img = $('.let-i', c.li); });
+    const photo = new Image(); photo.className = 'az-photo'; photo.alt = ''; photo.decoding = 'async';
+
+    // The 3D letter, the caption behind it and the mark on the letter bar always tell the same.
+    const point = (l) => {
+      const a = tabs.find((t) => t.dataset.letter === l);
+      tabs.forEach((t) => { const on = t === a; t.classList.toggle('is-active', on); if (on) t.setAttribute('aria-current', 'true'); else t.removeAttribute('aria-current'); });
+      mark.toggleAttribute('data-off', !a);
+      if (a) { mark.style.setProperty('--x', `${a.offsetLeft}px`); mark.style.setProperty('--y', `${a.offsetTop}px`); mark.style.setProperty('--w', `${a.offsetWidth}px`); }
+    };
+    const display = (l) => { if (l && l !== cap.textContent) { cap.textContent = l; az.dispatchEvent(new CustomEvent('letter')); } };
+
+    // 0: the name starts with the query, 1: one of its words does, 2: it is somewhere inside
+    const rank = (key, q) => { if (key.startsWith(q)) return [0, 0]; const m = key.search(new RegExp(`[\\s-]${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)); if (m >= 0) return [1, m + 1]; const i = key.indexOf(q); return i < 0 ? null : [2, i]; };
+
+    let want = '', soon = 0;
+    const preview = (src) => {
+      if (src === want) return;
+      want = src; clearTimeout(soon);
+      if (!src) { photo.classList.remove('is-on'); return; }
+      soon = setTimeout(() => { const im = new Image(); im.src = src; im.decode().then(() => { if (want !== src) return; photo.src = src; if (!photo.isConnected) { say.before(photo); void photo.offsetWidth; } photo.classList.add('is-on'); }).catch(() => {}); }, 70);
+    };
+
+    const draw = (animate = true) => {
+      const q = plain(search.value.trim()), before = list.offsetHeight, now = q ? 'find' : view;
+      let hits = cities.map((c) => ({ c, r: q ? rank(c.key, q) : now === 'all' || c.let === letter ? [0, 0] : null }));
+      if (q && hits.some((h) => h.r && h.r[0] < 2)) hits = hits.map((h) => (h.r && h.r[0] === 2 ? { c: h.c, r: null } : h));
+      let n = 0, first = null;
+      hits.forEach(({ c, r }) => {
+        c.li.hidden = !r;
+        if (!r) return;
+        c.li.style.order = q ? r[0] : '';
+        c.li.style.setProperty('--i', animate && now !== 'all' ? Math.min(n, 14) : 0);
+        n++;
+        if (!first || r[0] < first.r) first = { r: r[0], let: c.let };
+        if (q) { const m = document.createElement('mark'); m.textContent = c.name.slice(r[1], r[1] + q.length); c.b.replaceChildren(c.name.slice(0, r[1]), m, c.name.slice(r[1] + q.length)); } else if (c.b.firstElementChild) c.b.textContent = c.name;
+      });
+      groups.forEach((g) => { g.hidden = !$('li:not([hidden])', g); });
+      tabs.forEach((t) => t.classList.toggle('is-empty', !!q && !hits.some((h) => h.r && h.c.let === t.dataset.letter)));
+      az.dataset.view = now;
+      list.dataset.fit = n <= 3 ? 'few' : n <= 8 ? 'some' : 'many';
+      list.style.setProperty('--n', n <= 3 ? n || 1 : n <= 8 ? 2 : (4 - n % 4) % 4 < (3 - n % 3) % 3 ? 4 : 3); // big lists: whichever leaves fewer gaps
+      none.hidden = n > 0;
+      moreWrap.hidden = !!q;
+      more.setAttribute('aria-expanded', String(view === 'all'));
+      moreLabel.textContent = view === 'all' ? 'Show fewer cities' : 'Show all 136 cities';
+      say.classList.remove('is-on');
+      point(q ? '' : letter);
+      display(q ? first && first.let : letter);
+      // a few cities: their pictures are shown large, so the large files are needed
+      hits.forEach(({ c, r }) => { if (c.img) c.img.sizes = r && n <= 3 && now !== 'all' ? '(min-width: 1024px) 640px, 92vw' : '48px'; });
+      preview('');
+      const after = list.offsetHeight;
+      if (animate && !reduceMotion && now !== 'all' && Math.abs(after - before) > 4 && before < 1200) list.animate([{ height: `${before}px`, overflow: 'clip' }, { height: `${after}px`, overflow: 'clip' }], { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    };
+
+    nav.addEventListener('click', (e) => {
+      const a = e.target.closest('a');
+      if (!a) return;
+      e.preventDefault();
+      letter = a.dataset.letter;
+      const group = document.getElementById(a.hash.slice(1));
+      if (search.value || view !== 'all') { search.value = ''; draw(); }
+      if (view === 'all') { point(letter); display(letter); hold = performance.now() + 900; group.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' }); }
+      if (e.detail === 0) (view === 'all' ? group : list).focus({ preventScroll: true }); // from the keyboard: Tab goes on to the cities
+    });
+    search.addEventListener('input', () => draw());
+    more.addEventListener('click', () => {
+      view = view === 'all' ? 'letter' : 'all';
+      if (view === 'all') letter = 'A';
+      draw();
+      if (view !== 'all') az.scrollIntoView({ behavior: 'auto', block: 'start' });
+    });
+
+    // In the full list the letter on the left follows the reader.
+    let hold = 0;
+    onFrame.push(() => {
+      if (az.dataset.view !== 'all' || performance.now() < hold) return;
+      const line = header.offsetHeight + 64;
+      let g = groups[0];
+      for (const k of groups) { if (k.getBoundingClientRect().top > line) break; g = k; }
+      if (g.dataset.let !== letter) { letter = g.dataset.let; point(letter); display(letter); }
+    });
+
+    // The tile on the left shows the city under the pointer and, for compact names, reads out its description.
+    if (canHover) {
+      const read = (e) => {
+        const a = e.target.closest('.let a'), text = a && $('span', a), on = !!text && text.offsetWidth < 2;
+        if (on) say.textContent = text.textContent;
+        say.classList.toggle('is-on', on);
+        const im = a && $('.let-i', a);
+        preview(im && list.dataset.fit !== 'few' ? im.getAttribute('src') : '');
+      };
+      list.addEventListener('pointerover', read); list.addEventListener('focusin', read);
+      const hush = () => { say.classList.remove('is-on'); preview(''); };
+      list.addEventListener('pointerleave', hush); list.addEventListener('focusout', hush);
+    }
+    new ResizeObserver(() => { if (!mark.hasAttribute('data-off')) point(letter); }).observe(nav);
+    draw(false);
+  }
+
   /* ---------- FAQ accordion with height animation ---------- */
   $$('.faq-item').forEach((d) => {
     const sum = $('summary', d), body = $('.faq-a', d);
@@ -399,90 +707,24 @@
   footWide.addEventListener('change', setFoot);
   setFoot();
 
-  /* ---------- the county at night: every light is a city page ---------- */
-  const ct = $('[data-cities]'), fd = $('[data-find]', ct), list = $('.fd-list', fd), groups = $$('.fd-g', list), abc = $$('.fd-abc a', fd), ask = $('.fd-q input', fd);
-  const rows = $$('li', list), none = $('.fd-none', list), allBtn = $('.fd-all', fd);
-  const plain = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  const mark = (l) => abc.forEach((a) => a.classList.toggle('is-on', a.dataset.letter === l));
-  const inner = () => list.scrollHeight > list.clientHeight + 4;
-  let going = 0;                 /* on the way to a chosen letter: it stays lit until the list has come to rest */
-  function letterAt() { if (going) { clearTimeout(going); going = setTimeout(() => { going = 0; letterAt(); }, 160); return; } const y = list.scrollTop + 24; let l = ''; groups.forEach((g) => { if (!g.hidden && (!l || g.offsetTop <= y)) l = g.dataset.let; }); mark(l); }
-  list.addEventListener('scroll', letterAt, { passive: true });
-  abc.forEach((a) => a.addEventListener('click', (e) => {
-    e.preventDefault(); if (ask.value) { ask.value = ''; find(); }
-    const g = groups.find((x) => x.dataset.let === a.dataset.letter); mark(a.dataset.letter); clearTimeout(going); going = setTimeout(() => { going = 0; }, 400);
-    if (inner()) list.scrollTo({ top: g.offsetTop, behavior: reduceMotion ? 'auto' : 'smooth' }); else g.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
-  }));
-  function find() {
-    const q = plain(ask.value); let n = 0;
-    rows.forEach((r) => { const hit = !q || r.dataset.name.startsWith(q) || r.dataset.name.includes(' ' + q) || (q.length > 2 && r.dataset.name.includes(q)); r.hidden = !hit; if (hit) n++; });
-    groups.forEach((g) => { g.hidden = !$('li:not([hidden])', g); });
-    abc.forEach((a, i) => a.classList.toggle('is-off', groups[i].hidden)); none.hidden = n > 0; list.scrollTop = 0; letterAt(); light();
-  }
-  ask.addEventListener('input', find);
-  ask.addEventListener('keydown', (e) => { if (e.key === 'Escape' && ask.value) { e.stopPropagation(); ask.value = ''; find(); } if (e.key === 'Enter') { e.preventDefault(); const a = $('li:not([hidden]) a', list); if (a && ask.value) a.focus(); } });
-  allBtn.addEventListener('click', () => {
-    const on = fd.classList.toggle('is-all'); allBtn.setAttribute('aria-expanded', String(on)); $('span', allBtn).textContent = on ? 'Show less' : 'Show all 136 cities'; letterAt();
-    if (!on && fd.getBoundingClientRect().top < 0) fd.scrollIntoView({ block: 'start' });
-  });
-
-  const shot = $('.ct-shot', ct), dots = $('.ct-dots', ct), pen = dots.getContext('2d'), card = $('.ct-card', ct);
-  const spots = $$('[data-xy]', ct).map((a) => { const [x, y] = a.dataset.xy.split(',').map(Number); return { a, x, y, name: a.dataset.city, img: a.dataset.img, li: a.parentElement, top: !!a.closest('.pp'), on: 1, glow: 0 }; });
-  $$('.cty').forEach((a) => { const s = spots.find((p) => p.name === a.dataset.city); if (s) s.near = a; });
-  let hot = null, dotsRaf = 0, birth = 0, W = 0, H = 0, D = 1;
-  function light() { if (!dotsRaf && birth) dotsRaf = requestAnimationFrame(paint); }
-  function paint(now) {
-    dotsRaf = 0; let more = false;
-    pen.setTransform(D, 0, 0, D, 0, 0); pen.clearRect(0, 0, W, H); pen.globalCompositeOperation = 'lighter';
-    const age = (now - birth) / 1000, small = W < 900 ? .8 : 1;
-    for (const s of spots) {
-      const goal = s.li.hidden ? 0 : 1; s.on += (goal - s.on) * .2; if (Math.abs(goal - s.on) > .01) more = true; else s.on = goal;
-      const g = s === hot ? 1 : 0; s.glow += (g - s.glow) * .22; if (Math.abs(g - s.glow) > .01) more = true; else s.glow = g;
-      const wake = reduceMotion ? 1 : clamp((age - s.x / 100 * .9 + .35) / .5, 0, 1); if (wake < 1) more = true;
-      const a = s.on * wake; if (a <= .01) continue;
-      const x = s.x / 100 * W, y = s.y / 100 * H, r = ((s.top ? 3.1 : 2.1) + s.glow * 2.6) * small, halo = r * (4.2 + s.glow * 2.4);
-      const f = pen.createRadialGradient(x, y, 0, x, y, halo); f.addColorStop(0, `rgba(255,214,150,${.62 * a})`); f.addColorStop(.35, `rgba(240,150,190,${.2 * a})`); f.addColorStop(1, 'rgba(196,107,185,0)');
-      pen.fillStyle = f; pen.beginPath(); pen.arc(x, y, halo, 0, 7); pen.fill();
-      pen.fillStyle = `rgba(255,248,236,${a})`; pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fill();
-      if (s.glow > .02) { pen.lineWidth = 2; pen.strokeStyle = `rgba(255,255,255,${s.glow})`; pen.beginPath(); pen.arc(x, y, r + 7 * s.glow, 0, 7); pen.stroke(); }
-    }
-    if (more) light();
-  }
-  function fitDots() { const r = shot.getBoundingClientRect(); if (!r.width) return; W = r.width; H = r.height; D = Math.min(2, window.devicePixelRatio || 1, 3200 / W); dots.width = Math.round(W * D); dots.height = Math.round(H * D); light(); }
-  function point(s, fromMap) {
-    if (hot === s) return;
-    if (hot) hot.a.classList.remove('is-lit');
-    hot = s; light();
-    if (!s) { card.hidden = true; return; }
-    s.a.classList.add('is-lit');
-    const im = $('img', card); $('b', card).textContent = s.name; im.hidden = !s.img; if (s.img) im.src = s.img;
-    const box = $('.ct-scene', ct).getBoundingClientRect(), b = shot.getBoundingClientRect(), x = b.left + s.x / 100 * b.width - box.left, y = b.top + s.y / 100 * b.height - box.top;
-    card.style.setProperty('--x', s.x); card.style.setProperty('--y', s.y); card.style.setProperty('--sx', `${clamp(x, 120, box.width - 120) - x}px`);
-    card.classList.toggle('is-low', y < 270); card.hidden = true; void card.offsetWidth; card.hidden = false;
-  }
-  near(ct, () => { letterAt(); fitDots(); new ResizeObserver(fitDots).observe(shot); });
-  { const io = new IntersectionObserver((e) => { if (e[0].isIntersecting) { io.disconnect(); if (!W) fitDots(); birth = performance.now(); light(); } }, { threshold: .15 }); io.observe($('.ct-scene', ct)); }
-  spots.forEach((s) => {
-    if (canHover) { s.a.addEventListener('pointerenter', () => point(s)); s.a.addEventListener('pointerleave', () => { if (hot === s) point(null); }); }
-    s.a.addEventListener('focus', () => { if (s.a.matches(':focus-visible')) point(s); }); s.a.addEventListener('blur', () => { if (hot === s) point(null); });
-  });
-  if (canHover) {                                                // the lights themselves can be pointed at and clicked
-    const reach = (e) => { const b = shot.getBoundingClientRect(); let best = null, d = 16; for (const s of spots) { if (s.li.hidden) continue; const q = Math.hypot(b.left + s.x / 100 * b.width - e.clientX, b.top + s.y / 100 * b.height - e.clientY); if (q < d) { d = q; best = s; } } return best; };
-    const free = (e) => isDesktop() && !e.target.closest('.fd, a, button') && !fd.classList.contains('is-all');
-    ct.addEventListener('pointermove', (e) => { if (e.target.closest('.fd, .pp a')) return; const s = free(e) ? reach(e) : null; ct.style.cursor = s ? 'pointer' : ''; point(s); });
-    ct.addEventListener('pointerleave', () => point(null));
-    ct.addEventListener('click', (e) => { if (!free(e)) return; const s = reach(e); if (s) s.a.click(); });
-  }
-
-  /* ---------- counties ---------- */
-  const hubs = $('[data-hubs]');
-  if (hubs) {
-    const items = $$('[data-hub]', hubs), turn = (i) => items.forEach((x) => x.classList.toggle('is-on', x.dataset.hub === i));
-    items.forEach((x) => { x.addEventListener('pointerenter', () => { if (canHover) turn(x.dataset.hub); }); if (x.matches('a')) x.addEventListener('focus', () => turn(x.dataset.hub)); });
-    $('ul', hubs).addEventListener('pointerleave', () => turn('0'));
-    $('.hb-line', hubs).addEventListener('click', (e) => { const p = e.target.closest('[data-hub]'); if (p) $(`a[data-hub="${p.dataset.hub}"]`, hubs).click(); });
+  /* ---------- items rise into place as they arrive ---------- */
+  if (!reduceMotion && 'IntersectionObserver' in window) {
+    const groups = ['.mv', '.fact', '.tiles > li', '.ask', '.how-ph', '.cities > li', '.chip', '.az', '.post', '.hubs > li', '.rev-more-list > li', '.faq-item', '.duo', '.end-in'];
+    const io = new IntersectionObserver((entries) => entries.forEach((en) => {
+      if (!en.isIntersecting) return;
+      const el = en.target;
+      io.unobserve(el);
+      el.classList.add('is-in');
+      setTimeout(() => { el.removeAttribute('data-rise'); el.classList.remove('is-in'); el.style.removeProperty('--dl'); }, 1400);
+    }), { rootMargin: '0px 0px -5% 0px' });
+    groups.forEach((g) => $$(g).forEach((el) => {
+      if (el.getBoundingClientRect().top < window.innerHeight) return;
+      const col = Math.round(el.offsetLeft / Math.max(1, el.offsetWidth));
+      el.style.setProperty('--dl', `${Math.min(col, 4) * 70}ms`);
+      el.setAttribute('data-rise', '');
+      io.observe(el);
+    }));
   }
 
   runFrame();
-  }
 })();
